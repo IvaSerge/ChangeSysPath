@@ -1,89 +1,116 @@
-# ================ Python imports
-import math
+"""Cable catalogues shared with the C# add-in.
+
+Edit these two files. Both scripts read them:
+  C:\\06 RevitScripts\\ChangeSysPath\\ChangeSysPath\\CableCatalogue.json
+  C:\\06 RevitScripts\\ChangeSysPath\\ChangeSysPath\\CableCatalogue_AL.json
+The C# add-in copies them next to the DLL on build. Dynamo reads the source files directly.
+"""
+
+import os
+import re
+
+try:
+	import json
+except ImportError:
+	import sys
+	sys.path.append(r"C:\Program Files (x86)\IronPython 2.7\Lib")
+	import json
 
 
-cab_lst = list()
+SHARED_DIR = r"C:\06 RevitScripts\ChangeSysPath\ChangeSysPath"
+CU_FILE = "CableCatalogue.json"
+AL_FILE = "CableCatalogue_AL.json"
+ALUMINIUM_TYPES = ["NAYCWY", "NAYY"]
 
-# cross-section | Width(D) mm | Weight kg/m
-cab_lst.append(["1-#1.5, 1-#1.5, 1-#1.5", 8.3, 0.12])
-cab_lst.append(["1-#1.5, 1-#1.5 mm, 1-#1.5", 8.3, 0.12])
-cab_lst.append(["1-#2.5, 1-#2.5 mm, 1-#2.5", 9.5, 0.169])
-cab_lst.append(["1-#4, 1-#4 mm, 1-#4", 11, 0.238])
-cab_lst.append(["1-#6, 1-#6 mm, 1-#6", 12.2, 0.315])
-cab_lst.append(["1-#10, 1-#10 mm, 1-#10", 14.8, 0.489])
-cab_lst.append(["1-#16, 1-#16 mm, 1-#16", 17.6, 0.73])
-cab_lst.append(["3-#1.5, 1-#1.5, 1-#1.5", 9.9, 175])
-cab_lst.append(["3-#2.5, 1-#2.5", 10.3, 0.203])
-cab_lst.append(["3-#2.5, 1-#2.5 mm, 1-#2.5", 11.1, 0.244])
-cab_lst.append(["3-#4, 1-#4", 12.3, 0.3])
-cab_lst.append(["3-#4, 1-#4 mm, 1-#4", 13.3, 0.362])
-cab_lst.append(["3-#6, 1-#6", 13.5, 0.393])
-cab_lst.append(["3-#6, 1-#6 mm, 1-#6", 14.6, 0.478])
-cab_lst.append(["3-#10, 1-#10", 16.2, 0.604])
-cab_lst.append(["3-#10, 1-#10 mm, 1-#10", 17.9, 0.751])
-cab_lst.append(["3-#16, 1-#16", 19.3, 0.907])
-cab_lst.append(["3-#16, 1-#16 mm, 1-#16", 21.6, 1.138])
-cab_lst.append(["3-#25, 1-#16", 25.3, 1.294])
-cab_lst.append(["3-#25, 1-#25 mm, 1-#16", 28, 1.71])
-cab_lst.append(["3-#35, 1-#16", 28.3, 1.685])
-cab_lst.append(["3-#35, 1-#35 mm, 1-#16", 31.5, 1.99])
-cab_lst.append(["3-#50, 1-#25", 32, 2.12])
-cab_lst.append(["3-#50, 1-#50 mm, 1-#25", 36.1, 2.69])
-cab_lst.append(["3-#70, 1-#35", 36, 2.94])
-cab_lst.append(["3-#70, 1-#70 mm, 1-#35", 40.6, 3.65])
-cab_lst.append(["2 runs of 3-#70, 1-#70", 81.2, 7.3])
+_cu = None
+_al = None
 
-cab_lst.append(["3-#95, 1-#50", 40.5, 3.87])
-cab_lst.append(["3-#95, 1-#95 mm, 1-#50", 46, 5.01])
 
-cab_lst.append(["3x(1x150)", 105, 3.396])
-cab_lst.append(["3x(1x240)", 117, 4.434])
-cab_lst.append(["2x3(1x150)", 210, 6.792])
+def _script_dir():
+	return os.path.dirname(os.path.abspath(__file__))
 
-cab_lst.append(["3-#120, 1-#70", 44, 4.78])
-cab_lst.append(["2 runs of 3-#120, 1-#70", 88, 9.56])
-cab_lst.append(["3 runs of 3-#120, 1-#70", 132, 14.34])
-cab_lst.append(["4 runs of 3-#120, 1-#70", 176, 19.12])
 
-cab_lst.append(["3-#120, 1-#120 mm, 1-#70", 50, 6.74])
-cab_lst.append(["2 runs of 3-#120, 1-#120 mm, 1-#70", 100, 13])
-cab_lst.append(["3 runs of 3-#120, 1-#120 mm, 1-#70", 150, 20.22])
-cab_lst.append(["4 runs of 3-#120, 1-#120 mm, 1-#70", 200, 26.96])
-cab_lst.append(["5 runs of 3-#120, 1-#120 mm, 1-#70", 250, 33.7])
-cab_lst.append(["6 runs of 3-#120, 1-#120 mm, 1-#70", 300, 40.44])
+def _resolve(file_name):
+	"""Prefer the shared C# folder so one JSON serves both scripts."""
+	candidates = [
+		os.path.join(SHARED_DIR, file_name),
+		os.path.join(_script_dir(), file_name),
+	]
+	for path in candidates:
+		if os.path.isfile(path):
+			return path
+	raise ValueError("JSON file not found: %s" % file_name)
 
-cab_lst.append(["3-#150, 1-#70", 48.5, 5.87])
-cab_lst.append(["2 runs of 3-#150, 1-#70", 97, 11.74])
-cab_lst.append(["3 runs of 3-#150, 1-#70", 145.5, 17.61])
-cab_lst.append(["4 runs of 3-#150, 1-#70", 194, 23.48])
-cab_lst.append(["5 runs of 3-#150, 1-#70", 242.5, 29.35])
-cab_lst.append(["6 runs of 3-#150, 1-#70", 291, 35.22])
 
-cab_lst.append(["3-#150, 1-#150 mm, 1-#70", 56, 7.99])
-cab_lst.append(["2 runs of 3-#150, 1-#150 mm, 1-#70", 112, 15.98])
-cab_lst.append(["3 runs of 3-#150, 1-#150 mm, 1-#70", 168, 23.97])
-cab_lst.append(["4 runs of 3-#150, 1-#150 mm, 1-#70", 224, 31.96])
-cab_lst.append(["5 runs of 3-#150, 1-#150 mm, 1-#70", 280, 39.95])
-cab_lst.append(["6 runs of 3-#150, 1-#150 mm, 1-#70", 336, 47.94])
-cab_lst.append(["7 runs of 3-#150, 1-#150 mm, 1-#70", 392, 55.93])
-cab_lst.append(["8 runs of 3-#150, 1-#150 mm, 1-#70", 448, 63.92])
+def _read_json(path):
+	handle = open(path, "r")
+	try:
+		text = handle.read()
+	finally:
+		handle.close()
+	return json.loads(text)
 
-cab_lst.append(["LAN 250 (S/FTP)", 6.8, 0.055])
-cab_lst.append(["LAN 250 (U/UTP)", 6.8, 0.095])
+
+def load_catalogue(file_name):
+	return _read_json(_resolve(file_name))
+
+
+def catalogues():
+	global _cu, _al
+	if _cu is None:
+		_cu = load_catalogue(CU_FILE)
+		_al = load_catalogue(AL_FILE)
+	return _cu, _al
+
+
+def is_aluminium(text):
+	if not text:
+		return False
+	upper = text.upper()
+	for name in ALUMINIUM_TYPES:
+		if name.upper() in upper:
+			return True
+	return False
+
+
+def cable_size_key(text):
+	"""Same key extraction as SetTrayParameters in C#."""
+	if not text:
+		return text
+	runs = re.search(r"\d+\s+runs\s+of\s+.+", text, re.IGNORECASE)
+	if runs:
+		return runs.group(0).strip()
+	plain = re.search(r"\d+-#.+", text, re.IGNORECASE)
+	if plain:
+		return plain.group(0).strip()
+	return text.strip()
+
+
+def find_cable(text):
+	"""
+	Return the JSON record: Diameter_mm, Width_mm, Weight_kg_m.
+	Aluminium types use CableCatalogue_AL.json. Everything else uses copper.
+	"""
+	cu, al = catalogues()
+	catalogue = al if is_aluminium(text) else cu
+	size_key = cable_size_key(text)
+	info = catalogue.get(size_key)
+	if info is None and size_key != text.strip():
+		info = catalogue.get(text.strip())
+	if info is None:
+		raise ValueError("Cable not in catalogue \n %s" % text)
+	if "Width_mm" not in info:
+		info = dict(info)
+		info["Width_mm"] = info.get("Diameter_mm", 0)
+	return info
 
 
 def get_cable(section):
 	"""
-	get cable by type and cross-section
-
-	args:
-		section (str): cross-section of cable`
+	Compatible with the old list callers: [key, diameter, weight, width].
 	"""
-	global cab_lst
-
-	try:
-		cable = [x for x in cab_lst if section in x[0]][0]
-		return cable
-	except:
-		raise ValueError(
-			"Cable not in catalogue \n %s" % section)
+	info = find_cable(section)
+	diameter = info.get("Diameter_mm", 0)
+	weight = info.get("Weight_kg_m", 0)
+	width = info.get("Width_mm", diameter)
+	return [section, diameter, weight, width]

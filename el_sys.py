@@ -22,8 +22,10 @@ import itertools
 # ================ local imports
 
 import cab_tray
+import parameter_settings
 import graph
 import vector
+import path_finder
 import calc_cab_tray
 import cable_catalogue
 import element_provider
@@ -80,6 +82,7 @@ class ElSys():
 		unsorted_members.insert(0, self.rvt_board)
 		self.rvt_members = self.sort_by_distance(unsorted_members)
 		self.run_along_trays = None
+		self.run_by_net = None
 		self.path = None
 		self.wire_type = self.rvt_sys.get_Parameter(
 			BuiltInParameter.RBS_ELEC_CIRCUIT_WIRE_TYPE_PARAM).AsValueString()
@@ -125,13 +128,10 @@ class ElSys():
 		# outlist = list()
 		# is it BaseEquipment?
 		if el_sys_board.Id == inst.Id:
-			# find Electrical connector
-			# ATTENTION! Tested only for 1 connector in family
-
-			board_connector = [
-				con for con in con_set
-				if con.Domain == Domain.DomainElectrical][0]
-			return board_connector.Origin
+			# Same as C#: panel path starts at the family location, not a connector.
+			location = inst.Location
+			if location and hasattr(location, "Point"):
+				return location.Point
 
 		for connector in con_set:
 			# filter out only not logical connectors
@@ -160,19 +160,19 @@ class ElSys():
 		# TO DO. Automatical ordering to be done later
 
 		el_sys = self.rvt_sys
-		tray_net_str = el_sys.LookupParameter("Cable Tray ID")
-		tray_net_str = tray_net_str.AsString()
-
-		# tray-net names shoud be separated by koma and white space
-		# Example: aaaa, bbbb
-		if tray_net_str and not self.is_reversed:
-			return tray_net_str.split("-")
-		elif tray_net_str and self.is_reversed:
-			not_reversed = tray_net_str.split("-")
-			reversed = not_reversed[::-1]
-			return reversed
-		else:
+		import parameter_settings
+		tray_net_str = parameter_settings.require(el_sys, parameter_settings.NET_ID).AsString()
+		if not tray_net_str:
 			return None
+
+		# Names are separated by '-'. Trim, same as C# GetTrayIds.
+		names = [part.strip() for part in tray_net_str.split("-")]
+		names = [part for part in names if part]
+		if not names:
+			return None
+		if self.is_reversed:
+			names.reverse()
+		return names
 
 	def get_in_out(self, tray_net, start, end):
 		"""
@@ -199,12 +199,13 @@ class ElSys():
 			outlist.append(out_elem)
 		return outlist
 
-	def find_trays_run(self):
-		"""Find cable trays witin cable runs"""
+	def find_trays_run(self, end_inst=None):
+		"""Find raceway elements from the panel to end_inst, or to the second member."""
 		el_system_start = self.rvt_members[0]
 		el_start = self._find_connector_origin(el_system_start)
-		el_system_end = self.rvt_members[1]
-		el_end = self._find_connector_origin(el_system_end)
+		if end_inst is None:
+			end_inst = self.rvt_members[1]
+		el_end = self._find_connector_origin(end_inst)
 
 		# find a net in net list
 		el_sys_nets = list()
@@ -242,245 +243,149 @@ class ElSys():
 				current_cell.append(start.Id)
 			else:
 				# path need to be calculated using graph
-				path = net.graph.dijsktra(start.Id, end.Id)
+				path = net.graph.find_shortest_path(start.Id, end.Id)
 				if isinstance(path, list):
 					current_cell.extend(path)
 				else:
 					current_cell.append(path)
 			net_start = net_end
 
+		self.run_by_net = []
+		for cell in outlist:
+			net_elems = []
+			for item in cell:
+				if isinstance(item, str):
+					continue
+				elem = doc.GetElement(item)
+				if elem:
+					net_elems.append(elem)
+			self.run_by_net.append(net_elems)
+
 		outlist = flatten_list(outlist)
 		outlist = list(process_list(lambda x: doc.GetElement(x), outlist))
-
-		# remove last element, if it is fitting
-		cat_fitting = calc_cab_tray.category_by_bic_name("OST_CableTrayFitting")
-		if all([outlist, len(outlist) > 1, outlist[-1].Category.Id == cat_fitting.Id]):
-			outlist.pop()
-
 		self.run_along_trays = outlist
 
-	@staticmethod
-	def get_alt_foot_point(point_A, point_B, point_C):
-		triangle_vector = vector.Vec(point_A, point_B)
-		point_X = triangle_vector.altitude_foot(point_C)
-		if point_X:
-			return point_X
-		else:
+	def _device_point(self, inst):
+		"""Circuit connector for a device. Panel uses the family location."""
+		if inst is None:
 			return None
+		if self.rvt_board and inst.Id == self.rvt_board.Id:
+			location = inst.Location
+			if location and hasattr(location, "Point"):
+				return location.Point
+		origin = self._find_connector_origin(inst)
+		if origin:
+			return origin
+		points = cab_tray.TrayNet.get_connector_points(inst)
+		if points:
+			return points[0]
+		return None
 
-	def _tray_path(self, pnt_list):
-		"""From list of points create ordered path"""
-		sorted_points = list()
-		test_list = list()
-		next_pnt = None
-		next_pnt_list = None
+	def _systems_for_devices(self, devices):
+		systems = []
+		board_point = self._device_point(self.rvt_members[0])
+		systems.append([[board_point]])
 
-		for i, points in enumerate(pnt_list):
-			test_list.append([])
-			# # cable tray fitting, that have only one point - nothing to sort.
-			if len(points) == 1:
-				sorted_points.append(points[0])
+		if self.run_by_net:
+			for net_elems in self.run_by_net:
+				net_points = [
+					cab_tray.TrayNet.get_connector_points(elem)
+					for elem in net_elems if elem]
+				if net_points:
+					systems.append(net_points)
+		elif self.run_along_trays:
+			systems.append([
+				cab_tray.TrayNet.get_connector_points(elem)
+				for elem in self.run_along_trays if elem])
 
-			# it is cable tray. Points need to be sorted
-			elif len(points) == 2:
-				previous_pnt = sorted_points[-1]
-				points_by_distance = sort_list_by_point(previous_pnt, points)
-				tray_start = points_by_distance[0]
-				tray_end = points_by_distance[1]
+		device_points = []
+		for inst in devices:
+			point = self._device_point(inst)
+			if point:
+				device_points.append([point])
+		if device_points:
+			systems.append(device_points)
+		return systems
 
-				next_inst = None
-				# next point - is instance that is outside tray
-				if i == len(pnt_list) - 1:
-					next_inst = self.rvt_members[1]
-					next_pnt = cab_tray.TrayNet.get_connector_points(next_inst)[0]
-
-				# next point - is the part of cable tray net
-				else:
-					next_pnt_list = pnt_list[i + 1]
-					if len(next_pnt_list) == 1:
-						next_pnt = next_pnt_list[0]
-					else:
-						next_pnt = sort_list_by_point(
-							points_by_distance[1], next_pnt_list)[0]
-
-				# check entrance to the cable tray
-				in_X = ElSys.get_alt_foot_point(tray_start, tray_end, previous_pnt)
-				out_X = ElSys.get_alt_foot_point(tray_start, tray_end, next_pnt)
-
-				if in_X and not out_X:
-					sorted_lst = sort_list_by_point(next_pnt, [tray_start, tray_end, in_X])
-					sorted_points.append(sorted_lst[1])
-					sorted_points.append(sorted_lst[0])
-
-				elif out_X and not in_X:
-					sorted_lst = sort_list_by_point(previous_pnt, [tray_start, tray_end, out_X])
-					sorted_points.append(sorted_lst[0])
-					sorted_points.append(sorted_lst[1])
-
-				elif out_X and in_X:
-					sorted_lst = sort_list_by_point(previous_pnt, [in_X, out_X])
-					sorted_points.append(sorted_lst[0])
-					sorted_points.append(sorted_lst[1])
-				else:
-					sorted_points.append(tray_start)
-					sorted_points.append(tray_end)
-					pass
-			else:
-				# not possible situation
-				raise ValueError("More than 3 poins in list")
-
-		return sorted_points
-
-	@staticmethod
-	def test_points(first_pnt, next_pnt):
-		distance = first_pnt.DistanceTo(next_pnt)
-		first_z = XYZ(0, 0, first_pnt.Z)
-		next_z = XYZ(0, 0, next_pnt.Z)
-
-		# parameters to check
-		distance_is_ok = distance > 0.01
-		level_is_changed = not Autodesk.Revit.DB.XYZ.IsAlmostEqualTo(first_z, next_z)
-		is_above = all([
-			first_pnt.X == next_pnt.X,
-			first_pnt.Y == next_pnt.Y])
-
-		# situatioh 1. On the same level. Distance Ok
-		if distance_is_ok and not level_is_changed:
-			return [next_pnt]
-
-		# situatioh 2. On the same level. Distance is wrong
-		if not distance_is_ok and not level_is_changed:
+	def _path_length(self, points):
+		if not points or len(points) < 2:
 			return None
+		total = 0.0
+		for i in range(len(points) - 1):
+			total += points[i].DistanceTo(points[i + 1])
+		return total
 
-		# situation 3. Above. Distance is Ok.
-		if level_is_changed and is_above and distance_is_ok:
-			return [next_pnt]
+	def _order_from_device(self, first_device):
+		"""Board, chosen exit device, then nearest neighbor. Same as C# GetSortedElementsByFirstPoint."""
+		ordered = [self.rvt_members[0], first_device]
+		remaining = [
+			inst for inst in self.rvt_members[1:]
+			if inst and inst.Id != first_device.Id]
+		while remaining:
+			last = ordered[-1]
+			nearest = None
+			min_dist = None
+			for candidate in remaining:
+				dist = self._get_distance(last, candidate)
+				if min_dist is None or dist < min_dist:
+					min_dist = dist
+					nearest = candidate
+			if nearest is None:
+				break
+			ordered.append(nearest)
+			remaining = [inst for inst in remaining if inst.Id != nearest.Id]
+		return ordered
 
-		# situation 4. Above. Distance is wrong
-		if level_is_changed and is_above and not distance_is_ok:
-			return None
+	def _choose_exit_device(self):
+		"""Pick the device whose path through the nets is shortest, as C# GetPathPoints does."""
+		devices = [inst for inst in self.rvt_members[1:] if inst]
+		if not devices or not self.list_of_nets:
+			return
+		if len(devices) == 1:
+			self.find_trays_run(devices[0])
+			return
 
-		# situation 5. Diagonal. Distance is wrong
-		if level_is_changed and not is_above and not distance_is_ok:
-			return None
+		finder = path_finder.PathFinder()
+		best = None
+		best_len = None
+		best_by_net = None
+		best_along = None
+		for device in devices:
+			try:
+				self.find_trays_run(device)
+			except:
+				continue
+			path = finder.build_path(self._systems_for_devices([device]))
+			length = self._path_length(path)
+			if length is None:
+				continue
+			if best_len is None or length < best_len:
+				best_len = length
+				best = device
+				best_by_net = list(self.run_by_net or [])
+				best_along = list(self.run_along_trays or [])
 
-		# situation 6. Diagonal. Distance is Ok
-		if level_is_changed and not is_above and distance_is_ok:
-			new_pnt = XYZ(next_pnt.X, next_pnt.Y, first_pnt.Z)
-			# check if new point is close to first point
-			if first_pnt.DistanceTo(new_pnt) > 0.01 and next_pnt.DistanceTo(new_pnt) > 0.01:  # Ok
-				return new_pnt, next_pnt
-			elif first_pnt.DistanceTo(new_pnt) < 0.01 and next_pnt.DistanceTo(new_pnt) < 0.01:
-				return None
-			elif first_pnt.DistanceTo(new_pnt) > 0.01 and next_pnt.DistanceTo(new_pnt) < 0.01:
-				return [new_pnt]
-			elif first_pnt.DistanceTo(new_pnt) < 0.01 and next_pnt.DistanceTo(new_pnt) > 0.01:
-				under_point = XYZ(first_pnt.X, first_pnt.Y, next_pnt.Z)
-				return [under_point]
-
-	@staticmethod
-	def clear_near_points(points):
-		checked_list = list()
-
-		for point in points:
-			if checked_list:
-				first_pnt = checked_list[-1]
-				next_pnt = point
-				test_list = ElSys.test_points(first_pnt, next_pnt)
-				if test_list:
-					[checked_list.append(x) for x in test_list]
-			# start point
-			else:
-				first_pnt = points[0]
-				next_pnt = points[1]
-				test_list = ElSys.test_points(first_pnt, next_pnt)
-				checked_list.append(first_pnt)
-				if test_list:
-					[checked_list.append(x) for x in test_list]
-
-		return checked_list
-
-	@staticmethod
-	def get_exit_point(line_points, check_pnt):
-		vec = vector.Vec(line_points[0], line_points[1])
-		return vec.altitude_foot(check_pnt)
-
-	@staticmethod
-	def add_inst_points(tray_path, sys_inst):
-		new_path = list()
-		pnt_a = tray_path[-2]
-		pnt_b = tray_path[-1]
-
-		inst_points = [cab_tray.TrayNet.get_connector_points(x)[0] for x in sys_inst]
-		min_distance = 1000000
-		# for each instance find nearest point to the last two points
-		# get the nearest instance to tray
-		for point in inst_points:
-			pnt_c = point
-			dist_ac = pnt_c.DistanceTo(pnt_a)
-			if dist_ac < min_distance:
-				min_distance = dist_ac
-				nearest_pnt = pnt_c
-				pnt_x = ElSys.get_alt_foot_point(pnt_a, pnt_b, nearest_pnt)
-
-		if pnt_x:
-			# Remove last point from tray path
-			new_path = tray_path[:-1]
-			new_path.append(pnt_x)
-		else:
-			new_path = tray_path
-
-		# sort instance points according new first instance
-		unsorted_inst_points = list(inst_points)
-		start_point = nearest_pnt
-		i = 0
-		while i != len(inst_points):
-			start_point = sort_list_by_point(start_point, unsorted_inst_points)[0]
-			list_index = unsorted_inst_points.index(start_point)
-			unsorted_inst_points.pop(list_index)
-			new_path.append(start_point)
-			i += 1
-
-		return new_path
+		if best is None:
+			return
+		self.run_by_net = best_by_net
+		self.run_along_trays = best_along
+		self.rvt_members = self._order_from_device(best)
 
 	def create_new_path(self):
 		# check if trays in parameter exist
 		net_names_in_param = self.get_rout_names()
-		# tray_path = None
-		if net_names_in_param:
-			net_names = [x.name for x in self.list_of_nets]  # type: ignore
+		if net_names_in_param and self.list_of_nets:
+			net_names = [x.name for x in self.list_of_nets]
 			for name in net_names_in_param:
 				if name not in net_names:
 					raise ValueError(
 						"Tray not found \n check system name \"%s\""
-						% self.rvt_sys.LookupParameter(
-							"Cable Tray ID").AsString())
+						% parameter_settings.require(
+							self.rvt_sys, parameter_settings.NET_ID).AsString())
 
-		# trays
-		if self.run_along_trays:
-			path_instances = list()
-			# first instance - is electrical board
-			brd_inst = self.rvt_members[0]
-			path_instances.append(brd_inst)
-			path_instances.extend(self.run_along_trays)
-			# get path on the tray
-			points_list = list(
-				process_list(lambda x: cab_tray.TrayNet.get_connector_points(x),
-				path_instances))
-			tray_path = self._tray_path(points_list)
-			# other instances
-			sys_inst = self.rvt_members[1:]
-			inst_path = ElSys.add_inst_points(tray_path, sys_inst)
-
-		# no trays
-		else:
-			path_instances = self.rvt_members
-			inst_path = flatten_list(
-				process_list(
-					lambda x: cab_tray.TrayNet.get_connector_points(x),
-					path_instances))
-
-		self.path = self.clear_near_points(inst_path)
+		self._choose_exit_device()
+		self.path = path_finder.PathFinder().build_path(
+			self._systems_for_devices(self.rvt_members[1:]))
 		return self.path
 
 	def calculate_distance_between_points(self):

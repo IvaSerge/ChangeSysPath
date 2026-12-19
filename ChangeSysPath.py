@@ -34,6 +34,8 @@ import importlib
 # ================ local imports
 import el_sys
 importlib.reload(el_sys)
+import path_finder
+importlib.reload(path_finder)
 from el_sys import ElSys
 
 import cab_tray
@@ -50,6 +52,9 @@ importlib.reload(calc_cab_tray)
 
 import cable_catalogue
 importlib.reload(cable_catalogue)
+
+import parameter_settings
+importlib.reload(parameter_settings)
 
 import element_provider
 importlib.reload(element_provider)
@@ -74,6 +79,7 @@ graph.doc = doc
 calc_cab_tray.doc = doc
 element_provider.doc = doc
 element_provider.uidoc = uidoc
+parameter_settings.ensure_in_project(doc)
 
 reload = IN[1]  # type: ignore[reportUndefinedVariable]
 param_reverse = IN[3]  # type: ignore
@@ -92,6 +98,8 @@ TransactionManager.Instance.EnsureInTransaction(doc)
 
 # Create electrical system objects
 for el_system in all_systems:
+	if ElementProvider.path_change_disabled(el_system):
+		continue
 	# Create electrical system objects
 	sys_obj = ElSys(el_system.Id, param_reverse)
 	tray_names = ElementProvider.get_tray_names_by_system(el_system)
@@ -120,12 +128,11 @@ for el_system in all_systems:
 		sys_obj.create_new_path()
 	except:
 		# create error list
-		tray_net_str = sys_obj.rvt_sys.LookupParameter("Cable Tray ID")
-		tray_net_str = tray_net_str.AsString()
+		tray_net_str = parameter_settings.require(
+			sys_obj.rvt_sys, parameter_settings.NET_ID).AsString()
 		error_list.append(tray_net_str)
 
 	path = sys_obj.path
-	disable_path_change = el_system.LookupParameter("Disable_change_ of_ path").AsInteger()
 
 	elem_stat = Autodesk.Revit.DB.WorksharingUtils.GetCheckoutStatus(
 		doc, el_system.Id)
@@ -135,7 +142,7 @@ for el_system in all_systems:
 			# change rout ID if parameter is Reversed
 			if param_reverse:
 				revesed_ID = "-".join(sys_obj.get_rout_names())
-				el_system.LookupParameter("Cable Tray ID").Set(revesed_ID)
+				parameter_settings.require(el_system, parameter_settings.NET_ID).Set(revesed_ID)
 		except Exception as e:
 			e_text = str(e)
 			error_text = ("Check electrical system: " + el_system.Id.ToString())

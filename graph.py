@@ -42,42 +42,40 @@ class Graph():
 		self.edges[from_node].append(to_node)
 		self.weights[(from_node, to_node)] = weight
 
-	def dijsktra(self, initial, end):
-		# shortest paths is a dict of nodes
-		# whose value is a tuple of (previous node, weight)
-		shortest_paths = {initial: (None, 0)}
-		current_node = initial
-		visited = set()
+	def find_shortest_path(self, initial, end):
+		"""Shortest path by edge count. All stored weights are 1, so BFS replaces Dijkstra."""
+		if initial == end:
+			return [initial]
 
-		while current_node != end:
-			visited.add(current_node)
-			destinations = self.edges[current_node]
-			weight_to_current_node = shortest_paths[current_node][1]
+		previous = {initial: None}
+		visited = set([initial])
+		queue = collections.deque([initial])
 
-			for next_node in destinations:
-				weight = self.weights[(current_node, next_node)] + weight_to_current_node
-				if next_node not in shortest_paths:
-					shortest_paths[next_node] = (current_node, weight)
-				else:
-					current_shortest_weight = shortest_paths[next_node][1]
-					if current_shortest_weight > weight:
-						shortest_paths[next_node] = (current_node, weight)
+		while queue:
+			current_node = queue.popleft()
+			if current_node == end:
+				break
 
-			next_destinations = {node: shortest_paths[node] for node in shortest_paths if node not in visited}
-			if not next_destinations:
-				return "Route Not Possible"
-			# next node is the destination with the lowest weight
-			current_node = min(next_destinations, key=lambda k: next_destinations[k][1])
+			for next_node in self.edges.get(current_node, []):
+				if next_node not in visited:
+					visited.add(next_node)
+					previous[next_node] = current_node
+					queue.append(next_node)
 
-		# Work back through destinations in shortest path
+		if end not in previous:
+			return "Route Not Possible"
+
 		path = []
-		while current_node is not None:
-			path.append(current_node)
-			next_node = shortest_paths[current_node][0]
-			current_node = next_node
-		# Reverse path
-		path = path[::-1]
+		current = end
+		while current is not None:
+			path.append(current)
+			current = previous[current]
+		path.reverse()
 		return path
+
+	def dijsktra(self, initial, end):
+		# Old name. Call sites can move to find_shortest_path.
+		return self.find_shortest_path(initial, end)
 
 
 global doc

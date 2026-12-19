@@ -45,6 +45,8 @@ import re
 # ================ local imports
 import el_sys
 importlib.reload(el_sys)
+import path_finder
+importlib.reload(path_finder)
 from el_sys import ElSys
 
 import cab_tray
@@ -61,6 +63,9 @@ importlib.reload(calc_cab_tray)
 
 import cable_catalogue
 importlib.reload(cable_catalogue)
+
+import parameter_settings
+importlib.reload(parameter_settings)
 
 import element_provider
 importlib.reload(element_provider)
@@ -85,6 +90,7 @@ graph.doc = doc
 calc_cab_tray.doc = doc
 element_provider.doc = doc
 element_provider.uidoc = uidoc
+parameter_settings.ensure_in_project(doc)
 
 reload = IN[1]  # type: ignore[reportUndefinedVariable]
 calc_all = True  # type: ignore
@@ -129,6 +135,8 @@ if continue_exec:
 
 # Create electrical system objects
 for el_system in all_systems:
+	if ElementProvider.path_change_disabled(el_system):
+		continue
 	time_start = time.time()
 	report_text = "\n" + el_system.Id.ToString()
 	with open(file_report, "a") as f_out:
@@ -186,7 +194,8 @@ for el_system in all_systems:
 		sys_obj.create_new_path()
 	except:
 		# create error list
-		tray_net_str = sys_obj.rvt_sys.LookupParameter("Cable Tray ID")
+		tray_net_str = parameter_settings.require(
+			sys_obj.rvt_sys, parameter_settings.NET_ID)
 		tray_net_str = tray_net_str.AsString()
 		error_list.append(tray_net_str)
 

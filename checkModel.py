@@ -16,19 +16,11 @@ from cab_tray import param_by_cat
 
 
 def get_first_tray(doc, name):
-	param = param_by_cat(
-		Autodesk.Revit.DB.BuiltInCategory.OST_CableTray,
-		"Cable Tray ID")
-	fnrvStr = FilterStringEquals()
-	pvp = ParameterValueProvider(param.Id)
-	frule = FilterStringRule(pvp, fnrvStr, name)
-	filter = ElementParameterFilter(frule)
-	elem = FilteredElementCollector(doc).\
-		OfCategory(Autodesk.Revit.DB.BuiltInCategory.OST_CableTray).\
-		WhereElementIsNotElementType().\
-		WherePasses(filter).\
-		FirstElement()
-	return elem
+	cab_tray.doc = doc
+	elems = cab_tray.instances_by_net_name(name)
+	if not elems:
+		return None
+	return elems[0]
 
 
 def checkTrayId(doc, dir_path, el_systems):

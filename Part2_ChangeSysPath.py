@@ -58,6 +58,9 @@ importlib.reload(calc_cab_tray)
 import cable_catalogue
 importlib.reload(cable_catalogue)
 
+import parameter_settings
+importlib.reload(parameter_settings)
+
 import element_provider
 importlib.reload(element_provider)
 from element_provider import ElementProvider
@@ -81,6 +84,7 @@ graph.doc = doc
 calc_cab_tray.doc = doc
 element_provider.doc = doc
 element_provider.uidoc = uidoc
+parameter_settings.ensure_in_project(doc)
 
 reload = IN[1]  # type: ignore[reportUndefinedVariable]
 calc_all = True  # type: ignore
@@ -116,7 +120,8 @@ with open(file_in, "r") as f_in:
 			pnt_z = float(list_total.popleft())
 			path.append(XYZ(pnt_x, pnt_y, pnt_z))
 
-		disable_path_change = el_system.LookupParameter("Disable_change_ of_ path").AsInteger()
+		disable_path_change = parameter_settings.require(
+			el_system, parameter_settings.DISABLE_PATH_CHANGE).AsInteger()
 		elem_stat = Autodesk.Revit.DB.WorksharingUtils.GetCheckoutStatus(
 			doc, el_system.Id)
 		if elem_stat != Autodesk.Revit.DB.CheckoutStatus.OwnedByOtherUser and disable_path_change == 0:

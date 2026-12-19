@@ -96,6 +96,20 @@ class ElementProvider():
 				return i
 
 	@staticmethod
+	def path_change_disabled(electrical_system):
+		import parameter_settings
+		param = parameter_settings.require(electrical_system, parameter_settings.DISABLE_PATH_CHANGE)
+		return param.AsInteger() == 1
+
+	@staticmethod
+	def split_net_names(param_text):
+		if not param_text:
+			return None
+		names = [part.strip() for part in param_text.split("-")]
+		names = [part for part in names if part]
+		return names or None
+
+	@staticmethod
 	def get_all_systems():
 		"""
 		Get all systems, that connected to electrical boards
@@ -111,9 +125,12 @@ class ElementProvider():
 		# data_systems = [sys for sys in all_systems if sys.SystemType == Autodesk.Revit.DB.Electrical.ElectricalSystemType.Data]
 
 		# filter out systems with empty "Cable tray Id" and path not Custom
+		import parameter_settings
+		net_id = parameter_settings.NET_ID
 		systems_with_Id = [sys for sys in all_systems
-			if sys.LookupParameter("Cable Tray ID").HasValue and
-			sys.LookupParameter("Cable Tray ID").AsString() != "NA"]
+			if parameter_settings.require(sys, net_id).HasValue and
+			parameter_settings.require(sys, net_id).AsString() != "NA" and
+			not ElementProvider.path_change_disabled(sys)]
 
 		# path_mode = Autodesk.Revit.DB.Electrical.ElectricalCircuitPathMode.Custom
 		# systems_without_Id = [sys for sys in all_systems if
@@ -177,7 +194,11 @@ class ElementProvider():
 			]
 		)]
 
-		el_sys_list = [x for x in el_sys_list if x.LookupParameter("Cable Tray ID").AsString() != "NA"]
+		import parameter_settings
+		net_id = parameter_settings.NET_ID
+		el_sys_list = [x for x in el_sys_list
+			if parameter_settings.require(x, net_id).AsString() != "NA" and
+			not ElementProvider.path_change_disabled(x)]
 
 		return el_sys_list
 
@@ -186,14 +207,15 @@ class ElementProvider():
 		"""
 		Get the list of all tray IDs in the project
 		"""
-		all_trays = FilteredElementCollector(doc).\
-			OfCategory(Autodesk.Revit.DB.BuiltInCategory.OST_CableTray).\
-			WhereElementIsNotElementType()
+		import cab_tray
+		all_trays = cab_tray.collect_net_instances()
 
+		import parameter_settings
+		net_id = parameter_settings.NET_ID
 		tray_names = set([
-			x.LookupParameter("Cable Tray ID").AsString()
+			parameter_settings.require(x, net_id).AsString()
 			for x in all_trays
-			if x.LookupParameter("Cable Tray ID").AsString()])
+			if parameter_settings.require(x, net_id).AsString()])
 
 		# tray_names = [name for name in tray_names if "IT" in name]
 		return tray_names
@@ -203,11 +225,9 @@ class ElementProvider():
 		"""
 		Get the list of trays in system by selection
 		"""
-		param_as_text = _sys.LookupParameter("Cable Tray ID").AsString()
-		if param_as_text:
-			return param_as_text.split("-")
-		else:
-			return None
+		import parameter_settings
+		param_as_text = parameter_settings.require(_sys, parameter_settings.NET_ID).AsString()
+		return ElementProvider.split_net_names(param_as_text)
 
 	@staticmethod
 	def get_obj_by_selection():
@@ -226,25 +246,8 @@ class ElementProvider():
 		"""
 		Get trays in model by "Cable Tray ID" parameter
 		"""
-		# get "Cable Tray ID" parameter ID
-		first_tray = FilteredElementCollector(doc).\
-			OfCategory(BuiltInCategory.OST_CableTray).\
-			WhereElementIsNotElementType().\
-			FirstElement()
-
-		param_id = first_tray.LookupParameter("Cable Tray ID").Id
-
-		fnrvStr = FilterStringEquals()
-		pvp = ParameterValueProvider(param_id)
-		frule = FilterStringRule(pvp, fnrvStr, _cabletray_ID)
-		filter = ElementParameterFilter(frule)
-		elem = FilteredElementCollector(doc).\
-			OfCategory(BuiltInCategory.OST_CableTray).\
-			WhereElementIsNotElementType().\
-			WherePasses(filter).\
-			ToElements()
-
-		return elem
+		import cab_tray
+		return cab_tray.instances_by_net_name(_cabletray_ID)
 
 
 global doc

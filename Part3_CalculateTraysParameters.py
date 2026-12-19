@@ -53,6 +53,9 @@ importlib.reload(calc_cab_tray)
 import cable_catalogue
 importlib.reload(cable_catalogue)
 
+import parameter_settings
+importlib.reload(parameter_settings)
+
 import element_provider
 importlib.reload(element_provider)
 from element_provider import ElementProvider
@@ -76,6 +79,7 @@ graph.doc = doc
 calc_cab_tray.doc = doc
 element_provider.doc = doc
 element_provider.uidoc = uidoc
+parameter_settings.ensure_in_project(doc)
 
 reload = IN[1]  # type: ignore[reportUndefinedVariable]
 
@@ -89,9 +93,7 @@ TransactionManager.Instance.EnsureInTransaction(doc)
 # clean parameters of all cable trays
 with SubTransaction(doc) as sub_tr:
 	sub_tr.Start()
-	all_trays = FilteredElementCollector(doc).\
-		OfCategory(BuiltInCategory.OST_CableTray).\
-		WhereElementIsNotElementType()
+	all_trays = cab_tray.collect_curve_instances()
 	all_trays = [i for i in all_trays if
 		WorksharingUtils.GetCheckoutStatus(doc, i.Id) != CheckoutStatus.OwnedByOtherUser]
 
@@ -141,6 +143,11 @@ with open(file_database, "r") as f_db:
 		# # write parameters to tray
 		calc_cab_tray.set_tray_size(tray_fill)
 		calc_cab_tray.set_tag(tray_tag)
+
+if calc_cab_tray.catalogue_errors:
+	with open(file_out, "a") as f_out:
+		for message in calc_cab_tray.catalogue_errors:
+			f_out.write("\n" + message)
 
 # =========End transaction
 TransactionManager.Instance.TransactionTaskDone()
