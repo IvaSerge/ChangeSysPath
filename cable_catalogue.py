@@ -1,89 +1,116 @@
-# ================ Python imports
-import math
+"""Cable catalogues shared with the C# add-in.
+
+Edit these two files. Both scripts read them:
+  C:\\06 RevitScripts\\ChangeSysPath\\ChangeSysPath\\CableCatalogue.json
+  C:\\06 RevitScripts\\ChangeSysPath\\ChangeSysPath\\CableCatalogue_AL.json
+The C# add-in copies them next to the DLL on build. Dynamo reads the source files directly.
+"""
+
+import os
+import re
+
+try:
+	import json
+except ImportError:
+	import sys
+	sys.path.append(r"C:\Program Files (x86)\IronPython 2.7\Lib")
+	import json
 
 
-class Cable():
-	cable_list = list()
+SHARED_DIR = r"C:\06 RevitScripts\ChangeSysPath\ChangeSysPath"
+CU_FILE = "CableCatalogue.json"
+AL_FILE = "CableCatalogue_AL.json"
+ALUMINIUM_TYPES = ["NAYCWY", "NAYY"]
 
-	def __init__(self):
-		"""
-		Cable parameters
-		"""
-		self.type = str()
-		self.section = str()
-		self.diameter = float()
-		self.weight = float()
-		self.resistance = float()
-		self.reactance = float()
-		Cable.cable_list.append(self)
+_cu = None
+_al = None
 
-	def set_parameters(self, param_list):
-		self.type = param_list[0]
-		self.section = param_list[1]
-		self.diameter = param_list[2]
-		self.weight = param_list[3]
-		self.resistance = param_list[4]
-		inductance = param_list[5]
-		omega = 2 * math.pi * 50
-		self.reactance = omega * inductance
 
-	@classmethod
-	def create_catalogue(cls):
-		total_list = list()
-		add_to_list = lambda x: total_list.append(x)
+def _script_dir():
+	return os.path.dirname(os.path.abspath(__file__))
 
-		# type | cross-section | D mm | Weight kg/km | R Om/km | L mH/km
-		nym = list()
-		nym.append(["NYM", "3x1.5", 8.4, 120, 14.5, 0])
-		nym.append(["NYM", "3x2.5", 9.6, 170, 8.87, 0])
-		nym.append(["NYM", "3x4", 11.3, 250, 5.52, 0])
-		nym.append(["NYM", "5x1.5", 9.9, 175, 14.5, 0])
-		nym.append(["NYM", "5x2.5", 11.5, 250, 8.87, 0])
-		nym.append(["NYM", "5x4", 13.8, 370, 5.52, 0])
-		nym.append(["NYM", "5x6", 15.0, 500, 3.69, 0])
-		nym.append(["NYM", "5x10", 19.0, 810, 2.19, 0])
-		nym.append(["NYM", "5x16", 22.7, 1200, 1.38, 0])
-		nym.append(["NYM", "5x25", 27.7, 1800, 0.87, 0])
-		map(add_to_list, nym)
 
-		nycwy = list()
-		nycwy.append(["NYCWY", "4x25/16", 29, 1800, 0.727, 0.28])
-		nycwy.append(["NYCWY", "4x35/16", 30, 2100, 0.524, 0.271])
-		nycwy.append(["NYCWY", "4x50/25", 34, 2800, 0.387, 0.271])
-		nycwy.append(["NYCWY", "4x70/35", 37, 3800, 0.268, 0.262])
-		nycwy.append(["NYCWY", "4x95/50", 43, 5100, 0.193, 0.262])
-		nycwy.append(["NYCWY", "4x120/70", 47, 6450, 0.153, 0.256])
-		map(add_to_list, nycwy)
+def _resolve(file_name):
+	"""Prefer the shared C# folder so one JSON serves both scripts."""
+	candidates = [
+		os.path.join(SHARED_DIR, file_name),
+		os.path.join(_script_dir(), file_name),
+	]
+	for path in candidates:
+		if os.path.isfile(path):
+			return path
+	raise ValueError("JSON file not found: %s" % file_name)
 
-		nhxh_e30 = list()
-		nhxh_e30.append(["(N)HXH E30", "3x1.5", 11, 160, 12.1, 0])
-		nhxh_e30.append(["(N)HXH E30", "3x2.5", 12, 200, 7.4, 0])
-		nhxh_e30.append(["(N)HXH E30", "3x4", 13, 270, 4.61, 0])
-		nhxh_e30.append(["(N)HXH E30", "3x6", 14, 375, 3.08, 0])
-		nhxh_e30.append(["(N)HXH E30", "5x1.5", 13, 225, 12.1, 0])
-		nhxh_e30.append(["(N)HXH E30", "5x2.5", 14, 295, 7.4, 0])
-		nhxh_e30.append(["(N)HXH E30", "5x4", 15, 390, 4.61, 0])
-		nhxh_e30.append(["(N)HXH E30", "5x6", 17, 530, 3.08, 0])
-		map(add_to_list, nhxh_e30)
 
-		for cable_info in total_list:
-			cab_obj = Cable()
-			cab_obj.set_parameters(cable_info)
+def _read_json(path):
+	handle = open(path, "r")
+	try:
+		text = handle.read()
+	finally:
+		handle.close()
+	return json.loads(text)
 
-	@classmethod
-	def get_cable(cls, cab_type, section):
-		"""
-		get cable by type and cross-section
 
-		args:
-			cab_type (str): cable type
-			section (str): cross-section of cable
-		"""
-		cables = cls.cable_list
-		type_list = [x for x in cables if x.type == cab_type]
-		if not type_list:
-			return None
-		cable = [x for x in type_list if x.section == section]
-		if not cable:
-			return None
-		return cable[0]
+def load_catalogue(file_name):
+	return _read_json(_resolve(file_name))
+
+
+def catalogues():
+	global _cu, _al
+	if _cu is None:
+		_cu = load_catalogue(CU_FILE)
+		_al = load_catalogue(AL_FILE)
+	return _cu, _al
+
+
+def is_aluminium(text):
+	if not text:
+		return False
+	upper = text.upper()
+	for name in ALUMINIUM_TYPES:
+		if name.upper() in upper:
+			return True
+	return False
+
+
+def cable_size_key(text):
+	"""Same key extraction as SetTrayParameters in C#."""
+	if not text:
+		return text
+	runs = re.search(r"\d+\s+runs\s+of\s+.+", text, re.IGNORECASE)
+	if runs:
+		return runs.group(0).strip()
+	plain = re.search(r"\d+-#.+", text, re.IGNORECASE)
+	if plain:
+		return plain.group(0).strip()
+	return text.strip()
+
+
+def find_cable(text):
+	"""
+	Return the JSON record: Diameter_mm, Width_mm, Weight_kg_m.
+	Aluminium types use CableCatalogue_AL.json. Everything else uses copper.
+	"""
+	cu, al = catalogues()
+	catalogue = al if is_aluminium(text) else cu
+	size_key = cable_size_key(text)
+	info = catalogue.get(size_key)
+	if info is None and size_key != text.strip():
+		info = catalogue.get(text.strip())
+	if info is None:
+		raise ValueError("Cable not in catalogue \n %s" % text)
+	if "Width_mm" not in info:
+		info = dict(info)
+		info["Width_mm"] = info.get("Diameter_mm", 0)
+	return info
+
+
+def get_cable(section):
+	"""
+	Compatible with the old list callers: [key, diameter, weight, width].
+	"""
+	info = find_cable(section)
+	diameter = info.get("Diameter_mm", 0)
+	weight = info.get("Weight_kg_m", 0)
+	width = info.get("Width_mm", diameter)
+	return [section, diameter, weight, width]
